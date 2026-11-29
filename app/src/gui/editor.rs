@@ -117,6 +117,12 @@ pub(super) enum EditEvent {
         session: u64,
         id: u64,
     },
+    /// The command's exit code, once the shell was reaped (None: killed by a signal).
+    TermCode {
+        session: u64,
+        id: u64,
+        code: Option<i32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -488,11 +494,23 @@ impl App {
                     return;
                 }
                 let Some(mut run) = state.run.take() else { return };
-                let code = run.child.try_wait().ok().flatten().and_then(|status| status.code());
-                if code.is_none() {
-                    // The pty closed but the shell has not been reaped yet: reap it off the UI thread.
-                    thread::spawn(move || drop(run.child.wait()));
+                match run.child.try_wait() {
+                    Ok(Some(status)) => self.send(
+                        View::Home,
+                        json!({"type": "term-exit", "session": session, "id": id, "code": status.code()}),
+                    ),
+                    // The pty closes a moment before the shell exits: wait for it off the UI
+                    // thread, or a command that ended well was shown as "stopped".
+                    _ => {
+                        let proxy = self.proxy.clone();
+                        thread::spawn(move || {
+                            let code = run.child.wait().ok().and_then(|status| status.code());
+                            let _ = proxy.send_event(UserEvent::Edit(EditEvent::TermCode { session, id, code }));
+                        });
+                    }
                 }
+            }
+            EditEvent::TermCode { session, id, code } => {
                 self.send(View::Home, json!({"type": "term-exit", "session": session, "id": id, "code": code}));
             }
             EditEvent::Chosen { path: None, .. } => {}

@@ -842,6 +842,13 @@ function size(bytes) {
   return (unit ? value.toFixed(value < 10 ? 1 : 0) : value) + " " + units[unit];
 }
 
+// A path inside a project folder as "project/relative" (Zed's way); anything else in full.
+function projectPath(path) {
+  const root = ((edit.places && edit.places.roots) || []).filter((item) => path === item.path || path.startsWith(item.path + "/"))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  return root ? root.name + path.slice(root.path.length) : path;
+}
+
 // Zed's status bar: what the open file is on the left, the key mode and theme on the right.
 function drawStatus(info) {
   const status = $(".estatus");
@@ -853,7 +860,7 @@ function drawStatus(info) {
   const theme = el("select", { class: "etheme", title: "Editor theme (Edit and the terminal ule)" },
     ...(themes.length ? themes : [chosen]).map((name) => el("option", { value: name, text: name, selected: name === chosen ? "" : null })));
   theme.addEventListener("change", () => setEditPrefs({ theme: theme.value }));
-  const left = info ? [el("span", { text: info.kind }), el("span", { text: size(info.size) }), el("span", { class: "path", title: info.path, text: "\u200e" + info.path + "\u200e" })] : [];
+  const left = info ? [el("span", { text: info.kind }), el("span", { text: size(info.size) }), el("span", { class: "path", title: info.path, text: "\u200e" + projectPath(info.path) + "\u200e" })] : [];
   status.replaceChildren(
     el("button", { class: "ghost icon", title: "Project panel (⌘B)", "aria-label": "Project panel", onclick: toggleEditTree }, icon("sidebar")),
     ...left,
@@ -1130,7 +1137,7 @@ const KEY_GLYPHS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", ArrowLef
   Slash: "/", Backslash: "\\", Period: ".", Minus: "-", click: "click" };
 
 // "shift+cmd+KeyL cmd+KeyU" -> "⇧⌘L ⌘U".
-function prettyKeys(keys) {
+function zedKeysText(keys) {
   return keys.split(" ").map((part) => part.split("+").map((piece) =>
     KEY_GLYPHS[piece] || piece.replace(/^Key/, "").replace(/^Digit/, "")).join("")).join(" ");
 }
@@ -1153,11 +1160,11 @@ function drawKeys() {
     const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
     edit.keysFilter = filter.value;
     list.replaceChildren(...ZED_KEYS.filter(([keys, , label]) => {
-      const text = (label + " " + prettyKeys(keys)).toLowerCase();
+      const text = (label + " " + zedKeysText(keys)).toLowerCase();
       return words.every((word) => text.includes(word));
     }).map(([keys, , label, standard]) => el("div", { class: "ekey" + (standard && editing !== "standard" ? " off" : ""),
       title: standard && editing !== "standard" ? "Only with Standard keys (vim keeps its own Ctrl keys)" : "" },
-      el("span", { text: label }), el("kbd", { text: prettyKeys(keys) }))));
+      el("span", { text: label }), el("kbd", { text: zedKeysText(keys) }))));
   };
   filter.addEventListener("input", fill);
   filter.addEventListener("keydown", (event) => { if (event.key === "Escape") { edit.keysOpen = false; drawKeys(); } });
@@ -1168,7 +1175,7 @@ function drawKeys() {
   fill();
 }
 
-function keyName(event) {
+function zedKeyName(event) {
   const mods = [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "cmd"].filter(Boolean);
   const code = event.code === "NumpadEnter" ? "Enter" : event.code;
   return [...mods, code].join("+");
@@ -1176,7 +1183,7 @@ function keyName(event) {
 
 // A Zed binding for this key (or the second key of a ⌘K chord): true when it was used.
 function zedKey(event) {
-  const name = keyName(event);
+  const name = zedKeyName(event);
   const editing = editingMode();
   if (edit.chord) {
     const first = edit.chord;
@@ -1427,7 +1434,12 @@ function editReceive(message) {
           applyEditTheme();
           drawStatus(edit.info[currentPath()] || null);
         }
-        if (JSON.stringify(uleBuffers()) !== before && home.section === "edit") { drawTabs(); drawTree(); }
+        if (JSON.stringify(uleBuffers()) !== before && home.section === "edit") {
+          drawTabs();
+          drawTree();
+          // The active file changed in the editor: the status bar shows that one, not the last.
+          if (edit.showing === "code") drawStatus(edit.info[currentPath()] || (currentPath() ? { kind: "text", path: currentPath() } : null));
+        }
         // Every file closed in the editor (not its first frames, before a file opened).
         const files = uleBuffers().some((item) => item.path);
         if (files) edit.ule.hadFiles = true;

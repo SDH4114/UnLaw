@@ -144,5 +144,28 @@ class GuiTests(CoreTestCase):
         self.assertFalse(self.job().exists())
 
 
+
+class AppPageScriptTests(unittest.TestCase):
+    def test_page_scripts_define_each_top_level_name_once(self) -> None:
+        # Each page loads its scripts into one global scope: edit.js's own `function keyName`
+        # replaced home.js's, and recording a shortcut saved "cmd+cmd+MetaRight".
+        import re
+
+        pages = sorted((ROOT / "app" / "ui").glob("*.html"))
+        self.assertIn("home.html", [page.name for page in pages])
+        for page in pages:
+            scripts = re.findall(r'<script src="([\w.-]+\.js)"></script>', page.read_text())
+            seen: dict[str, str] = {}
+            twice: list[str] = []
+            for name in scripts:
+                text = (ROOT / "app" / "ui" / name).read_text()
+                for match in re.finditer(r"^(?:async )?function (\w+)|^(?:const|let|var) (\w+) ?=", text, re.M):
+                    found = match.group(1) or match.group(2)
+                    if found in seen:
+                        twice.append(f"{found} ({seen[found]} and {name})")
+                    seen[found] = name
+            self.assertEqual(twice, [], f"defined twice in the scripts of {page.name}")
+
+
 if __name__ == "__main__":
     unittest.main()
